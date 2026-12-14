@@ -62,6 +62,23 @@ pub(crate) fn is_valid_identifier_part(part: &str) -> bool {
     matches!(bytes[0], start_of_identifier!()) && bytes[1..].iter().all(|byte| matches!(byte, part_of_identifier!()))
 }
 
+/// Checks if the braces in a pattern are balanced.
+#[cfg(feature = "serde")]
+pub(crate) fn has_balanced_braces(pattern: &str) -> bool {
+    let mut depth = 0usize;
+
+    for byte in pattern.bytes() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' if depth > 0 => depth -= 1,
+            b'}' => return false,
+            _ => {}
+        }
+    }
+
+    depth == 0
+}
+
 fn is_valid_pattern(pattern: &str) -> bool {
     let mut depth = 0usize;
 
@@ -303,6 +320,18 @@ mod tests {
         ] {
             assert!(pattern.parse::<SymbolSelector>().is_err(), "{pattern}");
             assert!(pattern.parse::<Path>().is_err(), "{pattern}");
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn test_has_balanced_braces() {
+        for pattern in [r"App\Foo", r"App\{Foo,Bar}", r"App\{Foo,{Bar,Baz}}\Thing"] {
+            assert!(has_balanced_braces(pattern), "{pattern}");
+        }
+
+        for pattern in [r"App\{Foo", r"App\{Foo,{Bar}", r"App\Foo}", r"App\}{Foo"] {
+            assert!(!has_balanced_braces(pattern), "{pattern}");
         }
     }
 

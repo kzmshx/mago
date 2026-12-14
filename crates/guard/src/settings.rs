@@ -22,6 +22,8 @@ use crate::path::NamespacePath;
 use crate::path::Path;
 use crate::path::SymbolSelector;
 #[cfg(feature = "serde")]
+use crate::path::has_balanced_braces;
+#[cfg(feature = "serde")]
 use crate::path::is_valid_identifier_part;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, JsonSchema)]
@@ -66,10 +68,10 @@ pub struct DependencyRestriction {
     /// The symbol, namespace, or pattern being restricted.
     pub dependency: SymbolSelector,
     /// Source namespace patterns from which the dependency may be used.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[cfg_attr(feature = "serde", serde(default, deserialize_with = "deserialize_patterns"))]
     pub allow_from: Vec<String>,
     /// Source namespace patterns from which the dependency may not be used.
-    #[cfg_attr(feature = "serde", serde(default))]
+    #[cfg_attr(feature = "serde", serde(default, deserialize_with = "deserialize_patterns"))]
     pub deny_from: Vec<String>,
     /// Optional dependency kinds to which this restriction applies. An empty list means all kinds.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -111,14 +113,17 @@ pub struct StructuralSettings {
 #[cfg_attr(feature = "serde", serde(default, rename_all = "kebab-case", deny_unknown_fields))]
 pub struct StructuralRule {
     /// The namespace pattern this rule applies to.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "deserialize_pattern"))]
     pub on: String,
     /// An optional exclusion pattern; if the namespace matches this, the rule is skipped.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "deserialize_optional_pattern"))]
     pub not_on: Option<String>,
     /// The kind of symbol this policy applies to (e.g., "class").
     pub target: Option<StructuralSymbolKind>,
     /// Restricts the namespace to only contain the specified symbol kinds.
     pub must_be: Option<Vec<StructuralSymbolKind>>,
     /// Optional naming pattern the symbol's name must match.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "deserialize_optional_pattern"))]
     pub must_be_named: Option<String>,
     /// If true, the symbol must be declared `final`.
     pub must_be_final: Option<bool>,
@@ -201,6 +206,42 @@ impl StructuralSymbolKind {
             StructuralSymbolKind::Function => "function",
         }
     }
+}
+
+#[cfg(feature = "serde")]
+fn validate_pattern<E>(pattern: String) -> Result<String, E>
+where
+    E: de::Error,
+{
+    if has_balanced_braces(&pattern) {
+        Ok(pattern)
+    } else {
+        Err(E::custom(format!("Invalid pattern '{pattern}': brace alternatives must be balanced (e.g., '{{a,b}}').")))
+    }
+}
+
+#[cfg(feature = "serde")]
+fn deserialize_pattern<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    validate_pattern(String::deserialize(deserializer)?)
+}
+
+#[cfg(feature = "serde")]
+fn deserialize_optional_pattern<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer)?.map(validate_pattern).transpose()
+}
+
+#[cfg(feature = "serde")]
+fn deserialize_patterns<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Vec::<String>::deserialize(deserializer)?.into_iter().map(validate_pattern).collect()
 }
 
 #[cfg(feature = "serde")]
@@ -496,6 +537,58 @@ mod tests {
             settings.structural.rules[0].only_public_methods,
             Some(vec!["__construct".to_string(), "__invoke".to_string()])
         );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn rejects_patterns_with_unbalanced_braces() {
+        for toml in [
+            r#"
+                [[perimeter.restrictions]]
+                dependency = "App\\Foo"
+                allow-from = ["App\\{Foo"]
+            "#,
+            r#"
+                [[perimeter.restrictions]]
+                dependency = "App\\Foo"
+                deny-from = ["App\\{Foo"]
+            "#,
+            r#"
+                [[structural.rules]]
+                on = "App\\{Foo"
+            "#,
+            r#"
+                [[structural.rules]]
+                on = "App\\**"
+                not-on = "App\\{Foo"
+            "#,
+            r#"
+                [[structural.rules]]
+                on = "App\\**"
+                must-be-named = "App\\{Foo"
+            "#,
+        ] {
+            let error = toml::from_str::<Settings>(toml).unwrap_err().to_string();
+            assert!(error.contains("Invalid pattern"), "Expected an invalid pattern error for {toml}, found: {error}");
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn accepts_patterns_with_balanced_braces() {
+        let toml = r#"
+            [[perimeter.restrictions]]
+            dependency = "App\\Foo"
+            allow-from = ["App\\{Foo,Bar}\\", "@global"]
+            deny-from = ["App\\{Foo\\{A,B},Bar}\\**"]
+
+            [[structural.rules]]
+            on = "App\\{Domain,Infrastructure}\\**"
+            not-on = "App\\Domain\\{Event,Exception}\\**"
+            must-be-named = "*{Resource,Collection}"
+        "#;
+
+        toml::from_str::<Settings>(toml).unwrap();
     }
 
     #[cfg_attr(feature = "serde", derive(serde::Deserialize))]
