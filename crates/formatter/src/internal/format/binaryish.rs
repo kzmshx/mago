@@ -204,10 +204,11 @@ where
             ) && (operator.is_logical() || operator.is_comparison())
     );
 
-    let parts = if operator.is_null_coalesce()
+    let is_null_coalesce_chain = operator.is_null_coalesce()
         && (matches!(left, Expression::Binary(binary) if binary.operator.is_null_coalesce())
-            || matches!(right, Expression::Binary(binary) if binary.operator.is_null_coalesce()))
-    {
+            || matches!(right, Expression::Binary(binary) if binary.operator.is_null_coalesce()));
+
+    let parts = if is_null_coalesce_chain {
         print_null_coalesce_chain_parts(f, left, operator, original_right, is_inside_parenthesis)
     } else {
         print_binaryish_expression_parts(
@@ -301,7 +302,7 @@ where
         && (should_indent_if_inlining
             || f.is_wrapped_in_parens
             || matches!(grandparent, Some(Node::Return(_) | Node::Throw(_))))
-        && ((!f.is_in_inlined_binary_chain && is_lassoc_subchain(&operator, right))
+        && ((!f.is_in_inlined_binary_chain && (is_lassoc_subchain(&operator, right) || is_null_coalesce_chain))
             || misc::has_new_line_in_range(f.source_text, left.end_offset(), original_right.start_offset()));
 
     let indent_assignment_continuation = f.settings.indent_binary_expression_continuation;

@@ -561,6 +561,7 @@ test_case!(idempotency_inherited_inline_chain_preserved_break);
 test_case!(idempotency_hugged_condition, PHPVersion::PHP85);
 test_case!(idempotency_cast_comparison, PHPVersion::PHP85);
 test_case!(idempotency_binary_continuation, PHPVersion::PHP85);
+test_case!(idempotency_preserved_null_coalesce_chain);
 test_case!(issue_2475_condition);
 test_case!(issue_2475_condition_controls);
 test_case!(issue_2475_member_chain);
