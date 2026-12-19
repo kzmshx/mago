@@ -555,7 +555,25 @@ where
             return expression.end_offset() < offset && self.callee_expression_need_parenthesis(expression, false);
         }
 
-        false
+        // A member access chain prints the base of its first property access with that access as the
+        // parent, without the `Access` node around it.
+        let arrow_offset = match self.parent_node() {
+            Node::PropertyAccess(property_access) => property_access.arrow.start_offset(),
+            Node::NullSafePropertyAccess(null_safe_property_access) => {
+                null_safe_property_access.question_mark_arrow.start_offset()
+            }
+            _ => return false,
+        };
+
+        if expression.end_offset() >= arrow_offset {
+            return false;
+        }
+
+        match expression {
+            Expression::Binary(_) => false,
+            Expression::Conditional(_) => true,
+            _ => self.callee_expression_need_parenthesis(expression, false),
+        }
     }
 
     pub(crate) fn callee_expression_need_parenthesis(
